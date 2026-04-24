@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Installation {
+  id                    String   @id @default(cuid())
+  // Wix site identification
+  wixSiteId             String   @unique
+  wixInstanceId         String   @default("")
+  // Wix OAuth tokens (AES-encrypted at rest)
+  wixAccessToken        String   @default("")
+  wixRefreshToken       String   @default("")
+  wixTokenExpiry        DateTime @default(now())
+  // HubSpot connection
+  hubspotPortalId       String?
+  hubspotHubId          String?
+  hubspotAccessToken    String?
+  hubspotRefreshToken   String?
+  hubspotTokenExpiry    DateTime?
+  hubspotWebhookId      String?  // HubSpot subscription ID
+  isHubspotConnected    Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contactMappings ContactMapping[]
+  fieldMappings   FieldMapping[]
+  syncLogs        SyncLog[]
+}
+
+// Bidirectional contact ID registry — the key to loop prevention
+model ContactMapping {
+  id               String   @id @default(cuid())
+  installationId   String
+  installation     Installation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  wixContactId     String
+  hubspotContactId String
+
+  // Loop-prevention tracking
+  lastSyncedAt     DateTime @default(now())
+  lastSyncSource   String   @default("manual") // 'wix' | 'hubspot' | 'form' | 'manual'
+  lastSyncId       String?  // correlation UUID written to the destination record
+  dedupeLockUntil  DateTime? // ignore events from our own writes until this time
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([installationId, wixContactId])
+  @@unique([installationId, hubspotContactId])
+  @@index([installationId])
+}
+
+// User-configurable field mapping rules
+model FieldMapping {
+  id              String  @id @default(cuid())
+  installationId  String
+  installation    Installation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  wixField        String
+  hubspotProperty String
+  // 'wix_to_hubspot' | 'hubspot_to_wix' | 'bidirectional'
+  syncDirection   String  @default("bidirectional")
+  // optional transform: 'trim' | 'lowercase' | 'uppercase' | null
+  transform       String?
+  isActive        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([installationId, wixField, hubspotProperty])
+  @@index([installationId])
+}
+
+// Immutable audit trail
+model SyncLog {
+  id               String   @id @default(cuid())
+  installationId   String
+  installation     Installation @relation(fields: [installationId], references: [id], onDelete: Cascade)
+
+  eventType        String  // 'create' | 'update' | 'form_submission'
+  source           String  // 'wix' | 'hubspot' | 'form' | 'manual'
+  direction        String  // 'wix_to_hubspot' | 'hubspot_to_wix'
+  wixContactId     String?
+  hubspotContactId String?
+  status           String  // 'success' | 'error' | 'skipped'
+  message          String?
+  syncId           String?
+
+  createdAt DateTime @default(now())
+
+  @@index([installationId, createdAt])
+}
